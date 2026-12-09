@@ -318,6 +318,9 @@ let currentTeacher = null;
 let currentName    = null;
 let DATA = null;
 const NO_SAMPLE_POND = ['MOD-004','MOD-006','MOD-007','MOD-009','MOD-044'];  // 샘플 추가로 제외: MOD-026 Hepta ITM(2026-10-27), MOD-034 Octa ITM·MOD-036 Nona ITM(2026-11-03) 
+/* 2026-12-09: 샘플·POND 표시 여부는 서버가 내려주는 m.rule('모듈 목록' 완료기준 열)이 우선.
+   POND = 영상·퀴즈·샘플·POND / 퀴즈 = 영상·퀴즈 / 영상 = 영상만 / 제외 = 완료 집계에서 빠짐.
+   위 NO_SAMPLE_POND 목록은 rule 값이 없는 구버전 백엔드 대비 폴백으로만 사용 */
 
 /* ===== i18n (KO/EN) =====
    범위: 대시보드 상시 노출 UI 텍스트(네비게이션/안내문/버튼/배지).
@@ -557,7 +560,7 @@ function render(d){
   const progMap  = {};
   (d.progress || []).forEach(p => progMap[p.moduleId] = p);
 
-  const total     = modules.length;
+  const total     = d.totalModules ?? modules.filter(m => m.rule !== '제외').length;
   const completed = d.completedCount ?? 0;
   const pct       = total ? Math.round(completed/total*100) : 0;
   const avg       = (d.avgScore===null || d.avgScore===undefined || isNaN(d.avgScore)) ? "—" : d.avgScore;
@@ -659,13 +662,14 @@ function renderMyFeedback(d){
   </section>`;
 }
 function renderCat(c, ci, progMap){
-  const doneN=c.items.filter(m=>progMap[m.moduleId]?.moduleComplete).length;
-  const pct=Math.round(doneN/c.items.length*100);
+  const counted=c.items.filter(m=>m.rule!=='제외');   // 2026-12-09: 완료기준 '제외' 모듈은 완료 수·분모에서 뺌
+  const doneN=counted.filter(m=>progMap[m.moduleId]?.moduleComplete).length;
+  const pct=counted.length?Math.round(doneN/counted.length*100):0;
   const catClass = c.name === 'SUM' ? ' cat-sum' : '';
   return `
   <div class="cat${ci===0?' open':''}${catClass}">
     <div class="cat-head" onclick="this.parentNode.classList.toggle('open')">
-      <div class="cat-title">${esc(c.name)} <span class="cat-count">${tr('catDone', doneN, c.items.length)}</span></div>
+      <div class="cat-title">${esc(c.name)} ${counted.length?`<span class="cat-count">${tr('catDone', doneN, counted.length)}</span>`:''}</div>
       <div class="cat-meta"><div class="mini-bar"><i style="width:${pct}%"></i></div><span class="chev">▸</span></div>
     </div>
     <div class="cat-body">${c.items.map(m=>renderModule(m, progMap[m.moduleId]||{})).join("")}</div>
@@ -706,7 +710,7 @@ function renderModule(m, p){
     </div>`;
 
   const isReference = !m.quizUrl && !hasSamples;
-  const noSamplePond = isReference || NO_SAMPLE_POND.includes(m.moduleId);
+  const noSamplePond = isReference || (m.rule ? m.rule !== 'POND' : NO_SAMPLE_POND.includes(m.moduleId));
 
   let quizState;
   if(passed)            quizState=`<span class="pill p-pass">${tr('quizPass', num(p.score))}</span>`;
@@ -1172,9 +1176,11 @@ function markWatchThreshold(ratio){
   ytDirty = true;
   if(ytCurrentKind === 'module') reportVideoWatched(ytCurrentId);
 }
-async function reportVideoWatched(moduleId){
-  try{ await api({ action:'videoWatched', teacher: currentTeacher, module: moduleId }); }
-  catch(e){ /* 백엔드 미적용 상태에서도 로컬 기록으로 정상 동작 */ }
+let vwPending = null;   // 2026-12-09: 시청 기록 저장이 끝난 뒤 대시보드를 새로고침해야 '영상' 기준 모듈 완료가 바로 보임
+function reportVideoWatched(moduleId){
+  vwPending = api({ action:'videoWatched', teacher: currentTeacher, module: moduleId })
+    .catch(e=>{ /* 백엔드 미적용 상태에서도 로컬 기록으로 정상 동작 */ });
+  return vwPending;
 }
 
 function closeVideoModal(){
@@ -1185,7 +1191,7 @@ function closeVideoModal(){
   if(!ytFreeMode && ytCurrentId && ytMaxWatched > 0){
     lsSet(vMaxKey(ytCurrentId), String(Math.floor(ytMaxWatched)));
   }
-  if(ytDirty){ ytDirty = false; loadDashboard(); }
+  if(ytDirty){ ytDirty = false; Promise.resolve(vwPending).finally(()=>{ vwPending = null; loadDashboard(); }); }
 }
 
 function tryOpenQuiz(moduleId, quizUrl){
