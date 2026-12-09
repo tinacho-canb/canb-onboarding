@@ -709,7 +709,7 @@ function renderModule(m, p){
      <div class="step"><span class="lab">${vWatched?'✓ ':''}${tr('stepVideo')}</span>
       ${m.videoUrl?`<button class="step-btn b-open" onclick="openVideoModal('${js(m.moduleId)}','${js(m.videoUrl)}','module','${js(m.title)}')">${vWatched?tr('rewatchVideo'):tr('watchVideo')}</button>`
                   :`<button class="step-btn b-lock" disabled>${tr('comingSoon')}</button>`}
-      ${vWatched?`<span class="pill p-pass">${tr('watchDone')}</span>`:''}
+      ${vWatched?`<span class="pill p-pass">${tr('watchDone').replace(/\s*✓$/,'')}</span>`:''}
     </div>`;
 
   const isReference = !m.quizUrl && !hasSamples;
