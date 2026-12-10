@@ -346,6 +346,7 @@ const I18N = {
     catDone: (n,total) => `${n}/${total} 완료`,
     stepVideo: '① 영상', stepQuiz: '② 퀴즈', stepSample: '③ 샘플', stepPond: '④ POND',
     watchVideo: '영상 보기', rewatchVideo: '영상 다시보기',
+    videoPart: n => `영상 ${n}`, partThresholdMet: (n,t) => `${n}/${t}편 시청 완료. 남은 영상도 시청하세요.`,
     seekBack10: '−10초', seekFwd10: '+10초',
     rewatchNote: '이미 시청을 완료한 영상입니다. 원하는 구간으로 자유롭게 이동할 수 있습니다.',
     watchGuide: '영상을 시청해 주세요 (70% 이상 시청 시 자동 잠금 해제)',
@@ -391,6 +392,7 @@ const I18N = {
     catDone: (n,total) => `${n}/${total} Complete`,
         stepVideo: '① Video', stepQuiz: '② Quiz', stepSample: '③ Sample', stepPond: '④ POND',
     watchVideo: 'Watch Video', rewatchVideo: 'Watch Again',
+    videoPart: n => `Video ${n}`, partThresholdMet: (n,t) => `Part ${n}/${t} done. Please watch the remaining video(s).`,
     seekBack10: '−10s', seekFwd10: '+10s',
     rewatchNote: 'You have already completed this video. You can jump to any part freely.',
     watchGuide: 'Please watch the video (unlocks automatically at 70%)',
@@ -692,7 +694,8 @@ function renderModule(m, p){
           ${m.target?`<span class="mod-target">${esc(m.target)}</span>`:''}
         </div>
       </div>
-      ${m.videoUrl?`<button class="step-btn b-open" style="width:100%" onclick="openVideoModal('${js(m.moduleId)}','${js(m.videoUrl)}','module','${js(m.title)}')">${isWatched(m.moduleId)?tr('rewatchVideo'):tr('watchVideo')}</button>`
+      ${videoUrls(m).length>1 ? videoPartButtons(m, 'style="width:100%"')
+        : m.videoUrl?`<button class="step-btn b-open" style="width:100%" onclick="openVideoModal('${js(m.moduleId)}','${js(m.videoUrl)}','module','${js(m.title)}')">${isWatched(m.moduleId)?tr('rewatchVideo'):tr('watchVideo')}</button>`
                   :`<button class="step-btn b-lock" style="width:100%" disabled>${tr('comingSoon')}</button>`}
     </div>`;
   }
@@ -707,7 +710,8 @@ function renderModule(m, p){
     const vWatched = isWatched(m.moduleId);
     const stepVideo = `
      <div class="step"><span class="lab">${vWatched?'✓ ':''}${tr('stepVideo')}</span>
-      ${m.videoUrl?`<button class="step-btn b-open" onclick="openVideoModal('${js(m.moduleId)}','${js(m.videoUrl)}','module','${js(m.title)}')">${vWatched?tr('rewatchVideo'):tr('watchVideo')}</button>`
+      ${videoUrls(m).length>1 ? videoPartButtons(m, '')
+        : m.videoUrl?`<button class="step-btn b-open" onclick="openVideoModal('${js(m.moduleId)}','${js(m.videoUrl)}','module','${js(m.title)}')">${vWatched?tr('rewatchVideo'):tr('watchVideo')}</button>`
                   :`<button class="step-btn b-lock" disabled>${tr('comingSoon')}</button>`}
       ${vWatched?`<span class="pill p-pass">${tr('watchDone').replace(/\s*✓$/,'')}</span>`:''}
     </div>`;
@@ -1004,6 +1008,28 @@ function serverWatched(id){
 function isWatched(id){ return serverWatched(id) || localWatched(id); }
 function videoWatchOk(id){ return isWatched(id); }
 
+/* 2026-12-09: 한 모듈에 영상 여러 편 (예: MOD-004 한국인 강사 매뉴얼 1·2)
+   '모듈 목록' 영상링크 칸에 URL을 줄바꿈(Alt+Enter)·공백·쉼표로 구분해 입력하면 편별 버튼이 생김.
+   편별 70% 시청은 이 브라우저에 기록 → 모든 편을 채우면 모듈 단위로 서버 기록(videoWatched)
+   → 기존과 같은 Video_Progress 1행, 퀴즈 잠금 해제. 링크 1개인 모듈은 기존 동작 그대로 */
+const PART_SEP = '::';
+let ytPartTotal = 0;
+function videoUrls(m){ return String((m && m.videoUrl) || '').split(/[\s,]+/).filter(u => extractYoutubeId(u)); }
+function partId(modId, i){ return modId + PART_SEP + (i+1); }
+function partParent(id){ return String(id).split(PART_SEP)[0]; }
+function partWatched(modId, i){ return isWatched(modId) || localWatched(partId(modId, i)); }
+function videoPartButtons(m, attr){
+  const urls = videoUrls(m), n = urls.length;
+  return urls.map((u, i) => {
+    const w = partWatched(m.moduleId, i);
+    return `<button class="step-btn b-open" ${attr} onclick="openPartVideo('${js(m.moduleId)}',${i},${n},'${js(u)}','${js(m.title)}')">${w?'✓ ':''}${tr('videoPart', i+1)}</button>`;
+  }).join('');
+}
+function openPartVideo(modId, i, n, url, title){
+  ytPartTotal = n;
+  openVideoModal(partId(modId, i), url, 'part', `${title} (${i+1}/${n})`);
+}
+
 function showControls(){
   const wrap = document.querySelector('.vmodal-player-wrap');
   if(!wrap) return;
@@ -1025,7 +1051,7 @@ function openVideoModal(id, url, kind, title){
   const vid = extractYoutubeId(url);
   if(!vid){ toast('영상 링크를 확인할 수 없습니다.', true); return; }
   ytCurrentId = id; ytCurrentKind = kind;
-  ytFreeMode  = isWatched(id);
+  ytFreeMode  = isWatched(id) || (kind === 'part' && isWatched(partParent(id)));
   ytMaxWatched = ytFreeMode ? 0 : (parseFloat(lsGet(vMaxKey(id))) || 0);
   ytDur = 0;
 
@@ -1178,6 +1204,16 @@ function markWatchThreshold(ratio){
   lsSet(vKey(ytCurrentId), '1');
   ytDirty = true;
   if(ytCurrentKind === 'module') reportVideoWatched(ytCurrentId);
+  else if(ytCurrentKind === 'part'){
+    const mod = partParent(ytCurrentId);
+    let doneN = 0;
+    for(let i = 0; i < ytPartTotal; i++) if(localWatched(partId(mod, i))) doneN++;
+    if(doneN >= ytPartTotal){
+      if(!isWatched(mod)){ lsSet(vKey(mod), '1'); reportVideoWatched(mod); }
+    } else if(st && !ytFreeMode){
+      st.textContent = tr('partThresholdMet', doneN, ytPartTotal);
+    }
+  }
 }
 let vwPending = null;   // 2026-12-09: 시청 기록 저장이 끝난 뒤 대시보드를 새로고침해야 '영상' 기준 모듈 완료가 바로 보임
 function reportVideoWatched(moduleId){
